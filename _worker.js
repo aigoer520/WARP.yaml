@@ -45,7 +45,7 @@
 // 管理页静态资源源：指向本仓库（aigoer520/Warp.yaml）并锁定到具体 commit，
 // 上游作者再改代码也不会进入本部署。更新 admin/ 后须把锁定 commit 一并更新（见 CHANGES-改造说明.md）。
 const DEFAULT_RAW_BASE =
-    "https://raw.githubusercontent.com/aigoer520/Warp.yaml/2ef007d4c9ada9005397df58dd4ee79a18954b44/admin";
+    "https://raw.githubusercontent.com/aigoer520/Warp.yaml/de4677e91c080d2c3182f5071acf2bae5f2fba0a/admin";
 
 // 注册直连 Cloudflare 官方接口（本地改造：原版经作者代理域名转发，已切断）。
 // 注意：Workers 出口直连官方接口是否被限流，部署后须实测；若被限流，
