@@ -28,10 +28,10 @@
 #      该文件含明文密码，已在 .gitignore 里，切勿提交。
 # =============================================================================
 
-name = "warp-yaml"
+name = "sub-service"
 main = "_worker.js"
 compatibility_date = "2024-11-06"
-workers_dev = true
+workers_dev = false
 keep_vars = true
 
 # 注册链路只用 fetch 直连注册入口，无需任何额外的兼容性开关
