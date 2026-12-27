@@ -172,7 +172,7 @@ WARP 系合计 **102 个节点**。缺省端口：AmneziaWG `2408`、MASQUE `443
 一个落地节点都没有时（首次部署且上游不可达）就是 102 个节点（与是否带落地节点无关，WARP 节点数不变）。
 
 端点也可以在线更新：**每次生成订阅**（YAML 与小火箭两条分支都会）实时 `fetch` 一次上游 `ips.json`
-（`${ADMIN_RAW_BASE}/ips.json`，默认 `https://raw.githubusercontent.com/aigoer520/Warp.yaml/de4677e91c080d2c3182f5071acf2bae5f2fba0a/admin/ips.json`，
+（`${ADMIN_RAW_BASE}/ips.json`，默认 `https://raw.githubusercontent.com/aigoer520/Warp.yaml/2897d0a547c5b8a8aa2ba1fe11d656e83ee3c8b7/admin/ips.json`，
 透传访问者请求的 `User-Agent`（请求未带 UA 时不主动设置），**3 秒超时**）。该文件与 `_worker.js` 内置的 `CFG.endpoints` 同结构：
 `{"AmneziaWG":{"ips":[...],"ipv6s":[...],"ports":[...]},"MASQUE":{"ips":[...],"ipv6s":[...],"ports":[...]},"MASQUE_H2":{"ips":[...],"ipv6s":[...],"ports":[...]}}`。
 合法协议的配置块按 key 覆盖内置同名项（改 `MASQUE_H2` 只影响 H2，`MASQUE` 继续作为共享兜底与 H3 缺省），
