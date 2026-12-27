@@ -8,9 +8,8 @@
  *   3. 订阅 token 与管理员会话标记解耦：/sub?token=... 只要 token 对就出配置，
  *      因此 token 可以单独重置（旧链接立即失效）。token 记录 auth:subToken 每次直读 KV、
  *      不进 KV 内存缓存，所以重置后其它 isolate 不会继续按旧值放行（见第 3.1 节）。
- *   4. 注册 WARP 凭证：每次随机打乱注册入口的尝试顺序，
- *      先试第一个入口，失败就换另一个；入口内部再走版本降级链，全程 fetch 直连。
- *      入口地址属内部实现细节，任何错误文案、注释与日志都不得暴露。
+ *   4. 注册 WARP 凭证：fetch 直连 Cloudflare 官方接口 api.cloudflareclient.com，
+ *      内部走版本降级链（本地改造：原版经作者代理域名转发，已切断）。
  *
  * 环境绑定
  *   ADMIN            必需，管理员密码明文（一切鉴权的根基）
@@ -29,8 +28,9 @@
  *   GET  /api/status          面板状态（自动创建订阅 token）
  *   GET  /api/subtoken        取当前订阅 token（明文）
  *   POST /api/subtoken/reset  重置订阅 token
- *   POST /api/reg             注册 WARP 凭证
+ *   POST /api/reg             注册 WARP 凭证（直连官方接口）
  *   GET  /api/keys            导出完整凭证（含私钥，仅管理员）
+ *   POST /api/keys/import     导入本地注册的凭证写入 KV（仅管理员，直连被限流时的后路）
  *   GET  /sub?token=...       订阅配置（按 UA 分流：UA 含 shadowrocket 返回小火箭订阅，
  *                             其余返回 mihomo YAML；YAML 会附带 VPN Gate OpenVPN 落地节点，见第 8.2 节；
  *                             来源 IP 为 IPv6 时额外追加各协议 ipv6s 字段的补充节点（端口复用 ports），否则保持 IPv4 输出不变）
@@ -42,19 +42,15 @@
 
 /* ------------------------------ 1. 常量 ------------------------------ */
 
+// 管理页静态资源源：指向本仓库（aigoer520/Warp.yaml）并锁定到具体 commit，
+// 上游作者再改代码也不会进入本部署。更新 admin/ 后须把锁定 commit 一并更新（见 CHANGES-改造说明.md）。
 const DEFAULT_RAW_BASE =
-    "https://raw.githubusercontent.com/CMToolbox/Warp.yaml/refs/heads/main/admin";
+    "https://raw.githubusercontent.com/aigoer520/Warp.yaml/2ef007d4c9ada9005397df58dd4ee79a18954b44/admin";
 
-// 注册入口：路径前缀与 api.cloudflareclient.com 上的版本路径一一对应。
-// 每次注册 API 调用都会先随机打乱这些入口的顺序（见 regProxyOrder），
-// 第一个入口失败就换另一个，起到分流与容错的作用。
-// 注意：这里是内部实现细节，不得出现在响应文案、注释或文档里。
-const REG_PROXIES = [
-    "https://api-cloudflareclient-com.cmliussss.net",
-    "https://api-cloudflareclient-com.cmliussss.com",
-    "https://g-api-cloudflareclient-com.090227.xyz",
-    "https://f-api-cloudflareclient-com.090227.xyz",
-];
+// 注册直连 Cloudflare 官方接口（本地改造：原版经作者代理域名转发，已切断）。
+// 注意：Workers 出口直连官方接口是否被限流，部署后须实测；若被限流，
+// 可用 POST /api/keys/import 把本地注册好的凭证手动写入 KV（见 handleKeysImport）。
+const REG_BASE = "https://api.cloudflareclient.com";
 
 // 注册端点降级链：path 与 ver（CF-Client-Version）必须严格对应，否则直接被拒。
 // 每个注册入口内部按此顺序依次尝试，一个入口的全部版本都失败后才换下一个入口。
@@ -785,28 +781,10 @@ function isRateLimited(status, bodyText) {
 }
 
 /**
- * 打乱注册入口的尝试顺序（Fisher-Yates，随机源用 crypto.getRandomValues）。
- * 每次注册 API 调用前都调用一次，避免请求总是先落在同一个入口上。
- * @returns {string[]} 入口 base 地址数组（新数组，不改动 REG_PROXIES）
- */
-function regProxyOrder() {
-    const out = REG_PROXIES.slice();
-    const rand = crypto.getRandomValues(new Uint32Array(out.length));
-    for (let i = out.length - 1; i > 0; i--) {
-        const j = rand[i] % (i + 1);
-        const t = out[i];
-        out[i] = out[j];
-        out[j] = t;
-    }
-    return out;
-}
-
-/**
- * 完成一次 WARP API 调用（fetch 直连注册入口）。
- * 尝试顺序：先随机打乱入口顺序 -> 入口内按 REG_ENDPOINTS 版本降级链依次尝试
- * -> 一个入口全部失败后换另一个入口 -> 全部失败则抛 RegError。
+ * 完成一次 WARP API 调用（fetch 直连官方接口 REG_BASE）。
+ * 尝试顺序：按 REG_ENDPOINTS 版本降级链依次尝试，全部失败则抛 RegError。
  *
- * 失败时只抛出中性文案（不含入口地址 / 路径 / 上游响应），
+ * 失败时只抛出中性文案（不含路径 / 上游响应），
  * 具体失败明细仅用于内部判定「是否限流」，不写响应、不落日志。
  * @param {string} path 例如 "/reg"
  * @param {string} method POST / PATCH
@@ -816,58 +794,55 @@ function regProxyOrder() {
  * @returns {Promise<object>} 上游 JSON
  */
 async function regCall(path, method, body, token, stats) {
-    const entries = regProxyOrder();
     let attempts = 0;          // 总尝试次数（仅计数，不保留任何尝试明细）
     let rateLimited = false;   // 是否出现过限流响应（决定上层 HTTP 状态码）
 
-    for (const base of entries) {
-        for (const ep of REG_ENDPOINTS) {
-            const headers = {
-                "Content-Type": "application/json",
-                "User-Agent": ep.ua,
-                "CF-Client-Version": ep.ver,
-            };
-            if (token) headers.Authorization = `Bearer ${token}`;
-            if (stats) stats.tries += 1;
-            attempts += 1;
+    for (const ep of REG_ENDPOINTS) {
+        const headers = {
+            "Content-Type": "application/json",
+            "User-Agent": ep.ua,
+            "CF-Client-Version": ep.ver,
+        };
+        if (token) headers.Authorization = `Bearer ${token}`;
+        if (stats) stats.tries += 1;
+        attempts += 1;
 
-            let res = null;
-            let bodyText = "";
-            try {
-                res = await fetch(base + ep.path + path, {
-                    method,
-                    headers,
-                    body: body ? JSON.stringify(body) : undefined,
-                });
-                bodyText = await res.text();
-            } catch {
-                // 网络异常通常与版本端点无关：整个入口不可用，直接换下一个入口
-                break;
-            }
+        let res = null;
+        let bodyText = "";
+        try {
+            res = await fetch(REG_BASE + ep.path + path, {
+                method,
+                headers,
+                body: body ? JSON.stringify(body) : undefined,
+            });
+            bodyText = await res.text();
+        } catch {
+            // 网络异常通常与版本端点无关：直连通道不可用，直接判定失败
+            break;
+        }
 
-            if (isRateLimited(res.status, bodyText)) {
-                rateLimited = true;
-                continue;                        // 换下一个版本端点再试
-            }
-            if (!res.ok) {
-                continue;                        // 该版本端点不可用：换下一个版本端点
-            }
-            try {
-                const parsed = JSON.parse(bodyText);
-                // 旧版端点（/v0i1909051800）把设备包在 { result: {...} } 里，统一拆平；
-                // 现代版本端点是扁平对象，原样返回。
-                const data = parsed && typeof parsed === "object"
-                    && parsed.result && typeof parsed.result === "object"
-                    ? parsed.result
-                    : parsed;
-                // 最小结构校验：不合格就当作该版本端点失败，继续降级链，避免写入空凭证。
-                // PATCH 响应不含 token，故仅 POST（token 为空）时要求 token。
-                if (!data || typeof data !== "object" || !data.id) continue;
-                if (!token && !data.token) continue;
-                return data;
-            } catch {
-                // 响应不是 JSON：换下一个版本端点继续尝试
-            }
+        if (isRateLimited(res.status, bodyText)) {
+            rateLimited = true;
+            continue;                        // 换下一个版本端点再试
+        }
+        if (!res.ok) {
+            continue;                        // 该版本端点不可用：换下一个版本端点
+        }
+        try {
+            const parsed = JSON.parse(bodyText);
+            // 旧版端点（/v0i1909051800）把设备包在 { result: {...} } 里，统一拆平；
+            // 现代版本端点是扁平对象，原样返回。
+            const data = parsed && typeof parsed === "object"
+                && parsed.result && typeof parsed.result === "object"
+                ? parsed.result
+                : parsed;
+            // 最小结构校验：不合格就当作该版本端点失败，继续降级链，避免写入空凭证。
+            // PATCH 响应不含 token，故仅 POST（token 为空）时要求 token。
+            if (!data || typeof data !== "object" || !data.id) continue;
+            if (!token && !data.token) continue;
+            return data;
+        } catch {
+            // 响应不是 JSON：换下一个版本端点继续尝试
         }
     }
 
@@ -3430,7 +3405,25 @@ function nameVpnGateNodes(nodes) {
  * @param {string} csvText HTTP 响应正文
  * @returns {object[]} 带 name 的落地节点数组（可能为空）
  */
-function buildVpnGatePool(csvText) {
+/**
+ * 落地节点环境筛选（本地改造）：VPNGATE_COUNTRIES=JP,KR,US 只留这些国家；
+ * VPNGATE_MAX_PING_MS=300 只留上游 Ping 不超过该值的节点（Ping 缺失/为 0 的节点在设上限时剔除）。
+ * 两项都不设 = 不筛选（原版行为）。
+ * @param {object} env Worker 环境
+ * @returns {(node:object)=>boolean}
+ */
+function vpnGateEnvPredicate(env) {
+    const countries = String((env && env.VPNGATE_COUNTRIES) || "")
+        .split(",").map((x) => x.trim().toUpperCase()).filter(Boolean);
+    const maxPing = Number(env && env.VPNGATE_MAX_PING_MS) || 0;
+    return (node) => {
+        if (countries.length && !countries.includes(normalizeVpnGateCountryCode(node.countryShort))) return false;
+        if (maxPing > 0 && !(Number(node.pingMs) > 0 && Number(node.pingMs) <= maxPing)) return false;
+        return true;
+    };
+}
+
+function buildVpnGatePool(csvText, env) {
     const rows = parseVpnGateCsv(csvText);
     const seen = new Set();
     const nodes = [];
@@ -3457,8 +3450,9 @@ function buildVpnGatePool(csvText) {
             pingMs: toFiniteNumber(fields[3]),
         });
     }
-    nodes.sort(compareVpnGateNodes);
-    return nameVpnGateNodes(selectVpnGateNodes(nodes, VPNGATE_MAX_NODES));
+    const kept = nodes.filter(vpnGateEnvPredicate(env));
+    kept.sort(compareVpnGateNodes);
+    return nameVpnGateNodes(selectVpnGateNodes(kept, VPNGATE_MAX_NODES));
 }
 
 /**
@@ -3776,12 +3770,12 @@ async function loadVPNGatePool(env) {
         kvJson(env, KV_VPNGATE),      // 直读 KV（不在缓存白名单），失败返回 null
         fetchVpnGateCsv(),            // 流式拉取，永远返回字符串
     ]);
-    const stock = vpnGateStockNodes(cached);
+    const stock = vpnGateStockNodes(cached).filter(vpnGateEnvPredicate(env));
 
     let fresh = [];
     if (csv) {
         try {
-            fresh = normalizeVpnGateNodes(buildVpnGatePool(csv));
+            fresh = normalizeVpnGateNodes(buildVpnGatePool(csv, env));
         } catch {
             fresh = [];
         }
@@ -4149,7 +4143,7 @@ html[data-theme="dark"] .theme-toggle .icon-moon{display:none}
             <span class="brand-word">WARP<em>.yaml</em></span>
         </a>
         <div class="top-actions">
-            <a class="icon-link" href="https://github.com/CMToolbox/Warp.yaml" target="_blank" rel="noopener noreferrer" aria-label="项目源码（GitHub，新窗口打开）" title="项目源码（GitHub）">
+            <a class="icon-link" href="https://github.com/aigoer520/Warp.yaml" target="_blank" rel="noopener noreferrer" aria-label="项目源码（GitHub，新窗口打开）" title="项目源码（GitHub）">
                 <svg class="icon icon-fill" aria-hidden="true"><use href="#i-github"></use></svg>
             </a>
             <button class="theme-toggle" type="button" data-theme-toggle aria-label="切换到夜间模式" title="切换到夜间模式">
@@ -4195,7 +4189,7 @@ html[data-theme="dark"] .theme-toggle .icon-moon{display:none}
                 <svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>
                 仅限管理员访问
             </span>
-            <a class="foot-link" href="https://github.com/CMToolbox/Warp.yaml" target="_blank" rel="noopener noreferrer">
+            <a class="foot-link" href="https://github.com/aigoer520/Warp.yaml" target="_blank" rel="noopener noreferrer">
                 <svg class="icon icon-fill" aria-hidden="true"><use href="#i-github"></use></svg>
                 <span>项目源码</span>
                 <svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right"></use></svg>
@@ -4398,6 +4392,69 @@ async function handleKeys(env) {
     const wg = await kvJson(env, KV_WG);
     const masque = await kvJson(env, KV_MASQUE);
     return json({ ok: true, wg: wg || null, masque: masque || null });
+}
+
+/**
+ * 导入本地注册好的 WARP 凭证（本地改造新增，仅管理员，路由层已鉴权）。
+ * 用途：Workers 出口直连官方注册接口若被限流，可在本地用官方客户端类工具注册后，
+ * 把凭证按 GET /api/keys 的同构格式 POST 进来写入 KV。
+ * 请求体：{"wg": {...}|null, "masque": {...}|null}，至少给一个。
+ * 只保留白名单字段；wg.privateKey 必须是 32 字节 base64，masque.privateKey 非空字符串。
+ * 响应只回摘要，绝不回显私钥 / token。
+ */
+async function handleKeysImport(env, request) {
+    let payload = null;
+    try { payload = await request.json(); } catch { payload = null; }
+    if (!payload || typeof payload !== "object") {
+        return json({ ok: false, error: "请求体必须是 JSON 对象" }, 400);
+    }
+    const pick = (obj, fields) => {
+        const out = {};
+        for (const f of fields) if (obj[f] !== undefined) out[f] = obj[f];
+        return out;
+    };
+    let wgDev = null;
+    let masqueDev = null;
+    try {
+        if (payload.wg && typeof payload.wg === "object") {
+            const dev = pick(payload.wg, ["privateKey", "publicKey", "serverPublicKey",
+                "addressV4", "addressV6", "reserved", "clientId", "deviceId", "token", "warpEnabled"]);
+            assertWgPrivateKey(dev.privateKey);
+            dev.serverPublicKey = dev.serverPublicKey || WG_SERVER_PUBLIC_KEY;
+            dev.addressV4 = dev.addressV4 || "172.16.0.2";
+            dev.addressV6 = dev.addressV6 || "";
+            dev.reserved = normalizeWgReserved(dev.reserved)
+                || parseWgReserved(dev.clientId) || [...WG_RESERVED_FALLBACK];
+            dev.clientId = dev.clientId || "";
+            dev.warpEnabled = dev.warpEnabled !== false;
+            dev.source = "imported";
+            dev.ts = Date.now();
+            await kvPutJson(env, KV_WG, dev);
+            wgDev = dev;
+        }
+        if (payload.masque && typeof payload.masque === "object") {
+            const dev = pick(payload.masque, ["privateKey", "publicKey", "serverV4", "ports",
+                "addressV4", "addressV6", "deviceId", "token", "keyType", "tunnelType"]);
+            if (typeof dev.privateKey !== "string" || !dev.privateKey) {
+                throw new Error("masque.privateKey 必须是非空字符串");
+            }
+            dev.publicKey = dev.publicKey || EDGE_PUBLIC_KEY_FALLBACK;
+            dev.serverV4 = dev.serverV4 || "162.159.198.2";
+            dev.ports = Array.isArray(dev.ports) && dev.ports.length ? dev.ports : [443];
+            dev.addressV4 = dev.addressV4 || "172.16.0.2";
+            dev.addressV6 = dev.addressV6 || "";
+            dev.source = "imported";
+            dev.ts = Date.now();
+            await kvPutJson(env, KV_MASQUE, dev);
+            masqueDev = dev;
+        }
+    } catch (e) {
+        return json({ ok: false, error: `凭证校验失败：${errText(e)}` }, 400);
+    }
+    if (!wgDev && !masqueDev) {
+        return json({ ok: false, error: "至少提供 wg 或 masque 一份凭证" }, 400);
+    }
+    return json({ ok: true, wg: wgSummary(wgDev), masque: masqueSummary(masqueDev) });
 }
 
 /**
@@ -4612,6 +4669,10 @@ export default {
                 if (pathname === "/api/keys") {
                     if (method !== "GET") return json({ ok: false, error: "请用 GET" }, 405);
                     return await handleKeys(env);
+                }
+                if (pathname === "/api/keys/import") {
+                    if (method !== "POST") return json({ ok: false, error: "请用 POST" }, 405);
+                    return await handleKeysImport(env, request);
                 }
                 return json({ ok: false, error: "未知接口" }, 404);
             }

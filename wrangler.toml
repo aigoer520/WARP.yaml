@@ -7,7 +7,7 @@
 #        点 README 里的按钮 → 在 Cloudflare 部署配置页填 KV 命名空间名与 ADMIN
 #        机密 → Cloudflare 会自动创建 KV、绑定为 KV，并把下面的
 #        [[kv_namespaces]] id 改写成你账号下的真实 id（本文件里的 id 只是
-#        作者账号的默认值，仅命令行部署时需要自己替换）。
+#        占位符，仅命令行部署时需要自己替换）。
 #        ADMIN 由仓库根目录的 .dev.vars.example 声明，部署页会据此提示填写。
 #
 #   A. Workers（本文件适用）
@@ -46,8 +46,8 @@ compatibility_flags = []
 #     的真实 id，无需手动处理。
 #   - 用命令行 `wrangler deploy`：必须把 id 换成自己命名空间的真实 id
 #     （`wrangler kv namespace create KV` 会打印出来），否则会报
-#     "namespace not found"。下面这个 id 是作者账号的命名空间，仅作默认值占位。
+#     "namespace not found"。下面这个 id 只是占位符，不是任何真实命名空间。
 # ---------------------------------------------------------------------------
 [[kv_namespaces]]
 binding = "KV"
-id = "15f3c0419430447fa2d409526552c50a"    # warp-yaml-KV（作者账号的命名空间，一键部署时会被自动改写）
+id = "00000000000000000000000000000000"    # 占位：部署前换成自己账号下 KV 命名空间的真实 id（一键部署时会被自动改写）

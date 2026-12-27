@@ -1,5 +1,8 @@
 # 🛰️ Warp.yaml · 一键部署你自己的 WARP 订阅
 
+> 来源致谢：本仓库 fork 自上游 Warp.yaml 项目并做供应链改造（见 CHANGES-改造说明.md），部署与更新一律以本仓库为准。
+
+
 把 Cloudflare WARP 变成一条能直接粘进 **Mihomo / Clash Meta** 的订阅链接。
 
 ![登录页面](./img/1.png)
@@ -9,7 +12,7 @@
 
 ### 🚀 一键部署
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/CMToolbox/WARP.yaml)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/aigoer520/Warp.yaml)
 
 1. 设置变量并绑定 KV 命名空间：
   - 变量名称填写**ADMIN**，值则为你的管理员密码，后点击 `保存`即可。
@@ -27,7 +30,7 @@
 
 1. 部署 CF Worker：
    - 在 CF Worker 控制台中创建一个新的 Worker。
-   - 将 [worker.js](https://github.com/CMToolbox/Warp.yaml/blob/main/_worker.js) 的内容粘贴到 Worker 编辑器中。
+   - 将 [worker.js](https://github.com/aigoer520/Warp.yaml/blob/main/_worker.js) 的内容粘贴到 Worker 编辑器中。
    - 在 `设置`选项卡中，选择 `+ 添加变量`。
      变量名称填写**ADMIN**，值则为你的管理员密码，后点击 `保存`即可。
    - 在 `设置`选项卡中，选择 `+ 添加绑定` > `KV 命名空间` > `添加绑定`，然后选择一个已有的命名空间或创建一个新的命名空间进行绑定。
@@ -45,15 +48,15 @@
 ### 🛠 Pages 上传 部署方法 
 
 1. 部署 CF Pages：
-   - 下载 [main.zip](https://github.com/CMToolbox/Warp.yaml/archive/refs/heads/main.zip) 文件，并点上 Star !!!
-   - 点击前往 [CF Pages 部署页](https://dash.cloudflare.com/?to=/:account/workers-and-pages/create/pages)，选择 `上传资产`后，为你的项目取名后点击 `创建项目`，然后上传你下载好的 [main.zip](https://github.com/CMToolbox/Warp.yaml/archive/refs/heads/main.zip) 文件后点击 `部署站点`。
+   - 下载 [main.zip](https://github.com/aigoer520/Warp.yaml/archive/refs/heads/main.zip) 文件，并点上 Star !!!
+   - 点击前往 [CF Pages 部署页](https://dash.cloudflare.com/?to=/:account/workers-and-pages/create/pages)，选择 `上传资产`后，为你的项目取名后点击 `创建项目`，然后上传你下载好的 [main.zip](https://github.com/aigoer520/Warp.yaml/archive/refs/heads/main.zip) 文件后点击 `部署站点`。
    - 部署完成后点击 `继续处理站点` 后，选择 `设置` > `+ 添加`。
      变量名称填写**ADMIN**，值则为你的管理员密码，后点击 `保存`即可。
 
 2. 绑定 KV 命名空间：
    - 在 `设置`选项卡中选择 `绑定` > `+ 添加` > `KV 命名空间`，然后选择一个已有的命名空间或创建一个新的命名空间进行绑定。
    - `变量名称`填写**KV**，然后点击 `保存`。
-   - 点击右上角 `创建新部署` 后，重新上传 [main.zip](https://github.com/CMToolbox/Warp.yaml/archive/refs/heads/main.zip) 文件后点击 `保存并部署` 即可。
+   - 点击右上角 `创建新部署` 后，重新上传 [main.zip](https://github.com/aigoer520/Warp.yaml/archive/refs/heads/main.zip) 文件后点击 `保存并部署` 即可。
 
 3. 访问后台：
    - 访问 `https://warp.pages.dev` 输入管理员密码即可登录后台。
@@ -169,7 +172,7 @@ WARP 系合计 **102 个节点**。缺省端口：AmneziaWG `2408`、MASQUE `443
 一个落地节点都没有时（首次部署且上游不可达）就是 102 个节点（与是否带落地节点无关，WARP 节点数不变）。
 
 端点也可以在线更新：**每次生成订阅**（YAML 与小火箭两条分支都会）实时 `fetch` 一次上游 `ips.json`
-（`${ADMIN_RAW_BASE}/ips.json`，默认 `https://raw.githubusercontent.com/CMToolbox/Warp.yaml/refs/heads/main/admin/ips.json`，
+（`${ADMIN_RAW_BASE}/ips.json`，默认 `https://raw.githubusercontent.com/aigoer520/Warp.yaml/2ef007d4c9ada9005397df58dd4ee79a18954b44/admin/ips.json`，
 透传访问者请求的 `User-Agent`（请求未带 UA 时不主动设置），**3 秒超时**）。该文件与 `_worker.js` 内置的 `CFG.endpoints` 同结构：
 `{"AmneziaWG":{"ips":[...],"ipv6s":[...],"ports":[...]},"MASQUE":{"ips":[...],"ipv6s":[...],"ports":[...]},"MASQUE_H2":{"ips":[...],"ipv6s":[...],"ports":[...]}}`。
 合法协议的配置块按 key 覆盖内置同名项（改 `MASQUE_H2` 只影响 H2，`MASQUE` 继续作为共享兜底与 H3 缺省），
